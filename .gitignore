@@ -1,0 +1,15 @@
+support/
+workspace/
+__pycache__/
+*.pyc
+*.review/
+*.blend*
+*.mp4
+*.vmd
+*.pmx
+*.npz
+*.log
+.env
+.venv/
+*.zip
+Thumbs.db
