@@ -101,18 +101,24 @@ def prepare_background(src,project,width):
     check(ok,'背景处理失败')
     buf.tofile(project/'background.png')
     return 'background.png'
-def render(project,log):
+def render(project,log,step="render"):
     cfg=json.loads((project/'scene.json').read_text('utf8'))
     frames=project/'frames'
     frames.mkdir(exist_ok=True)
+    if step!='render':
+        check(step in ('prepare','repair','finish'),'Unknown AI stage')
+        check(not any(frames.iterdir()),'帧目录非空，不复用未核实的缓存')
     guard()
     log('render',0,cfg['frames'])
     with (project/'render.log').open('a',encoding='utf8') as trace:
         args=[str(BLENDER),'-b','--disable-autoexec','-t','1','--python-exit-code','1','-P',str(HERE/'render_mmd.py'),'--',str(project)]
+        if step in ('repair','finish'):
+            args[args.index('-P')+1]=str(HERE/'review_render.py')
+            args.append(step)
         with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf8',errors='replace') as proc:
             for line in proc.stdout:
                 trace.write(line)
-                for tag,msg in (('FINGERS ','核对手指动画轨道'),('HAND MESH CONTACT','复查双手相交'),('HAND MESH ','检查左右手蒙皮'),('SKIRT ','复核裙摆与腿部间距'),('CONTACT ','检查落脚和全身取景')):
+                for tag,msg in (('FINGERS ','核对手指动画轨道'),('HAND MESH CONTACT','复查双手相交'),('HAND MESH ','检查左右手蒙皮'),('SKIRT ','复核裙摆与腿部间距'),('CONTACT ','检查落脚和全身取景'),('EXPRESSION ','核对并修正面部表情'),('GAZE ','调整双眼直视镜头')):
                     if line.startswith(tag):
                         trace.flush()
                         log('render',0,cfg['frames'],msg)
@@ -121,6 +127,7 @@ def render(project,log):
                     trace.flush()
                     log('render',int(line.split()[1]),cfg['frames'])
             check(proc.wait()==0,'Blender 失败，请查看 '+str(project/'render.log'))
+    if step in ('prepare','repair'):return
     dest=project/'dance.mp4'
     tmp=project/(uuid.uuid4().hex+'.mp4')
     log('encode')
@@ -134,7 +141,7 @@ def render(project,log):
         f=frames/f'f{i+1:06d}.png'
         if not frames.is_symlink() and f.resolve().parent==project/'frames' and not f.is_symlink():f.unlink()
     return str(dest)
-def pipeline(video,model,output,motion='',seconds=5,start=0,width=320,style='signal',log=lambda *a:emit(progress=a),background=''):
+def pipeline(video,model,output,motion='',seconds=5,start=0,width=320,style='signal',log=lambda *a:emit(progress=a),background='',draft=False):
     guard()
     video=Path(video).resolve()
     pmx=resolve_role(Path(model).resolve())
@@ -167,10 +174,19 @@ def pipeline(video,model,output,motion='',seconds=5,start=0,width=320,style='sig
                 q[:,a:z]=gaussian_filter1d(q[:,a:z],sigma,axis=0,mode='nearest')
             take.motion['poses']=Rotation.from_quat(q.reshape(-1,4)).as_rotvec().reshape(take.count,52,3)
         take.export(project/'motion.vmd',log)
-        save(project/'scene.json',dict(frames=take.count,background=backdrop,source='npz' if reuse else 'video',video=str(video),first=take.first,model=str(pmx),motion=str(Path(motion).resolve()),motion_start=take.start,style=style,width=width,samples=3 if width<=320 else 6))
+        save(project/'scene.json',dict(frames=take.count,draft=draft,background=backdrop,source='npz' if reuse else 'video',video=str(video),first=take.first,model=str(pmx),motion=str(Path(motion).resolve()),motion_start=take.start,style=style,width=width,samples=3 if width<=320 else 6))
     finally:take.close()
-    return render(project,log)
+    return render(project,log,"prepare" if draft else "render")
 def main():
+    if sys.argv[1:2]==['codex']:
+        from codex_task import main as run_codex
+        return run_codex(sys.argv[2])
+    if sys.argv[1:2]==['ai']:
+        from director import cli
+        return cli(sys.argv[2:])
+    if sys.argv[1:2]==['mcp']:
+        from bridge import serve
+        return serve()
     p=argparse.ArgumentParser(description=__doc__)
     cmds=p.add_subparsers(dest='cmd',required=True)
     cmds.add_parser('doctor')
@@ -193,7 +209,7 @@ def main():
     c.add_argument('--status',choices=['open','done','archived'],default='open')
     args=vars(p.parse_args());cmd=args.pop('cmd')
     if cmd=='doctor':emit(**doctor())
-    if cmd=='schema':emit(version=2,styles=STYLES,background='center crop 4:5, white when omitted',commands={k:v.format_usage() for k,v in cmds.choices.items()},coordinates='xywh normalized from upper left; frame starts at 0, blender_frame at 1',input='30fps video + PMX with textures; optional matching FlowHMR NPZ',outputs=['motion.vmd','dance.blend','dance.mp4','scene.json','quality.json'])
+    if cmd=='schema':emit(version=3,ai=["ai new","ai prepare","ai repair","ai finish","ai status","mcp","codex JOB"],styles=STYLES,background='center crop 4:5, white when omitted',commands={k:v.format_usage() for k,v in cmds.choices.items()},coordinates='xywh normalized from upper left; frame starts at 0, blender_frame at 1',input='30fps video + PMX with textures; optional matching FlowHMR NPZ',outputs=['motion.vmd','dance.blend','dance.mp4','scene.json','quality.json'])
     if cmd=='comments':emit(**review(**args))
     if cmd=='render':
         movie=Path(pipeline(**args))

@@ -105,7 +105,39 @@ $('reset').onclick=()=>{
  for(const [id,v] of [['looks','signal'],['size','320'],['length','5']])$(id).querySelector('[data-v="'+v+'"]').click();
  $('start').value=0;$('clear').click();
 };
+let aiMode=false,watchJob;
+function chooseMode(enabled){
+ aiMode=enabled;
+ $('localMode').classList.toggle('on',!enabled);$('aiMode').classList.toggle('on',enabled);updateGo()
+}
+$('aiMode').onclick=()=>chooseMode(true);
+$('localMode').onclick=()=>chooseMode(false);
+$('recall').onclick=()=>$('handoff').showModal();
+$('sendAI').onclick=async()=>{
+ try{await navigator.clipboard.writeText($('sentence').value);$('sendAI').textContent='已复制，去 AI 客户端发送'}
+ catch{$('sentence').select();$('sendAI').textContent='请按 Ctrl + C 复制'}
+};
+async function watchAI(job){
+ watchJob=job;$('monitor').hidden=false;
+ const span=job.seconds?job.seconds+' 秒':'全段';
+ $('sentence').value='用 $dancebench 检查任务 '+job.job+' 的舞蹈动作，自动修正穿模、平衡表情并让双眼直视镜头，复查全身与面部特写后渲染出 '+span+' MMD 成片。';
+ $('aiSee').hidden=true;
+ async function tick(){
+  if(watchJob!==job)return;
+  let s;
+  try{s=await post('ai_status',{job:job.job})}catch(e){return error(e)}
+  if(watchJob!==job)return;
+  const label={new:'等待 AI 接手',running:'处理中',prepare:'等待审片',repair:s.passed?'已复核，等待渲染':'请人工复核',finish:'成片已导出',error:'任务中止'};
+  $('aiProgress').textContent=job.job+' · '+label[s.phase]+(s.progress?' · '+s.progress.join(' / '):'');
+  if(s.result){$('aiSee').hidden=false;$('aiSee').onclick=()=>loadVideo(s.result);return}
+  if(s.phase==='error')return error(Error(s.error));
+  if(s.phase==='repair'&&!s.passed)return;
+  setTimeout(tick,4000)
+ }
+ tick()
+}
 function updateGo(){
+ if(aiMode){$('go').textContent='创建 AI 精修任务';return}
  const s=+$('duration').value;
  $('go').textContent='生成'+(s?' '+s+' 秒':'全段')+'动画'
 }
@@ -163,7 +195,14 @@ async function poll(){
 $('go').onclick=async()=>{
  if(!selected.model||!selected.movie)throw Error('请选择舞蹈 MP4 和 PMX 角色。');
  $('error').hidden=true;$('thumb').pause();$('go').disabled=true;
- try{await post('run',{...selected,width:$('quality').value,start:$('start').value,seconds:$('duration').value});await poll()}
+ try{
+  const args={...selected,width:$('quality').value,start:$('start').value,seconds:$('duration').value};
+  if(aiMode){
+   const job=await post('ai',args);
+   $('go').disabled=false;$('sendAI').textContent='复制指令';watchAI(job);$('handoff').showModal();return
+  }
+  await post('run',args);await poll()
+ }
  catch(e){$('go').disabled=false;throw e}
 };
 $('see').onclick=()=>loadVideo(result);

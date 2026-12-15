@@ -66,7 +66,7 @@ class Hands:
                     break
         return best
 
-def avoid_pairs(scene,mesh,rig,sample,apply):
+def avoid_pairs(scene,mesh,rig,sample,apply,passes=2):
     surface=Hands(mesh,rig)
     stats={'enabled':bool(surface.halves),'before':{},'after':{},'adjusted':[]}
     if not surface.halves:return stats
@@ -74,7 +74,7 @@ def avoid_pairs(scene,mesh,rig,sample,apply):
     changed=set()
     frames=range(1,n+1)
     active=set(frames)
-    for iteration in range(3):
+    for iteration in range(passes+1):
         hits={}
         for f in sorted(active):
             scene.frame_set(f)
@@ -85,7 +85,7 @@ def avoid_pairs(scene,mesh,rig,sample,apply):
         print('HAND MESH CONTACT',iteration,counts,flush=True)
         if iteration==0:stats['before']=counts
         stats['after']=counts
-        if not hits or iteration==2:break
+        if not hits or iteration==passes:break
         # Stick to one front hand per gesture. Spread the correction over the
         # neighboring frames so the wrist does not jump at the point of contact.
         groups=[]

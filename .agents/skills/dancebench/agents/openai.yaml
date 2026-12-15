@@ -1,0 +1,4 @@
+interface:
+  display_name: "DanceBench"
+  short_description: "检查真人舞蹈的骨骼动作与手势，自动修正双手穿模并渲染 MMD 成片"
+  default_prompt: "用 $dancebench 检查指定舞蹈任务的动作，修正穿模并渲染成片。"

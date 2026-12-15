@@ -45,8 +45,14 @@
 <label>输出宽度 <span id="dimensions">320 × 400 px</span></label><div id="size" class="chips"><button data-v="240">240</button><button data-v="320" class="on">320</button><button data-v="480">480</button><button data-v="720">720</button></div>
 <input id="quality" type="hidden" value="320">
 <details class="options"><summary>起始时间与动作文件</summary><label for="start">起始秒数</label><input id="start" type="number" min="0" value="0" step="0.1"><button id="motion">自动提取 · 可用已有 NPZ</button><button id="clear" hidden>恢复自动提取</button></details>
-<div class="ready"><p id="auto">自动识别手指 · 兼容骨骼启用碰撞</p><button class="primary" id="go">生成动画</button></div></aside>
+<div class="ready"><div class="modes chips" id="modes"><button class="on" id="localMode">本地生成</button><button id="aiMode">✦ AI 精修</button></div><p id="auto">自动识别手指 · 兼容骨骼启用碰撞</p><button class="primary" id="go">生成动画</button></div></aside>
 </div><div class="bar"><b id="stage">等待素材</b><div id="steps"><span>动捕</span><span>VMD</span><span>渲染</span><span>合成</span></div><span id="hint" aria-live="polite">素材只在本机处理</span><button id="see" hidden>进入审片 →</button></div><progress id="prog" hidden></progress>
+<dialog id="handoff"><form method="dialog"><button class="dismiss" aria-label="关闭">×</button></form>
+<h1>交给 AI 审片</h1><p>在 Codex 或 Claude Code 打开 DanceBench 目录，发送下面这句话。</p>
+<textarea id="sentence" readonly rows="3" aria-label="任务指令"></textarea>
+<p>客户端会读取检查报告和角色预览，可能消耗会员额度。请确认素材可用于所选服务。</p>
+<button class="primary" id="sendAI">复制指令</button></dialog>
+<div id="monitor" hidden><button id="recall">查看任务指令</button><span id="aiProgress" aria-live="polite"></span><button id="aiSee" hidden>审看成片 →</button></div>
 <details id="report" hidden><summary id="score"></summary><p id="warnings"></p></details>
 <details class="how"><summary>如何使用角色图和背景图？</summary><p>首次导入 PMX 和贴图，再点「绑定封面」。以后可用相同图片直接选中模型。封面只用来找回 PMX。背景请单独上传，会居中裁成 4∶5，透明部分衬白。可在模之屋查找模型，请确认作者允许你的使用方式。</p></details>
 </section>

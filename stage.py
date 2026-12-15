@@ -146,7 +146,7 @@ def performance(s,arm,mesh,cfg,folder):
     if not avoid:info['warnings'].append('无兼容的手臂骨，未启用手部避让')
     if avoid:
         from hand_contact import avoid_pairs
-        pair=avoid_pairs(s,mesh,rig,arm_sample,apply_hands)
+        pair=avoid_pairs(s,mesh,rig,arm_sample,apply_hands,0 if cfg.get('draft') else 2)
         info['hand_mesh']=pair
         if not pair['enabled']:info['warnings'].append('无可识别的手部蒙皮，跳过双手相交检查')
         if pair['after']:info['warnings'].append('双手仍有网格相交，请复看 F'+'、F'.join(str(f) for f in pair['after']))

@@ -184,13 +184,18 @@ if 'background' in cfg:
     out=nt.nodes.new('CompositorNodeComposite');out.location=(300,0)
     nt.links.new(over.outputs[0],out.inputs[0])
 s.render.filepath='//frames/f'
-if not (folder/'dance.blend').exists():
-    bpy.ops.wm.save_as_mainfile(filepath=str(folder/'dance.blend'),relative_remap=True)
-for f in range(1,s.frame_end+1):
-    dest=folder/'frames'/f'f{f:06d}.png'
-    if dest.exists() and dest.stat().st_size>1024:continue
-    s.frame_set(f)
-    s.render.filepath=str(dest)
-    bpy.ops.render.render(write_still=True)
-    print('DANCE_FRAME',f,flush=True)
-    if f%100==0 and f<s.frame_end:time.sleep(20)
+if cfg.get('draft'):
+    from review_render import preview
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder/'draft.blend'),relative_remap=True)
+    preview(s,folder,'prepare',quality)
+else:
+    if not (folder/'dance.blend').exists():
+        bpy.ops.wm.save_as_mainfile(filepath=str(folder/'dance.blend'),relative_remap=True)
+    for f in range(1,s.frame_end+1):
+        dest=folder/'frames'/f'f{f:06d}.png'
+        if dest.exists() and dest.stat().st_size>1024:continue
+        s.frame_set(f)
+        s.render.filepath=str(dest)
+        bpy.ops.render.render(write_still=True)
+        print('DANCE_FRAME',f,flush=True)
+        if f%100==0 and f<s.frame_end:time.sleep(20)

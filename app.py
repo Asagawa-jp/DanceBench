@@ -1,5 +1,6 @@
 """Local browser workspace, with native file selectors and no external requests."""
 import http.server as http
+import director
 import secrets,webbrowser,threading,sys,subprocess,os,json,re,uuid,time
 from pathlib import Path
 from dance import HERE,doctor,review,pipeline,video_info,save,check,cv,roles,LIB,fingerprint,resolve_role
@@ -56,7 +57,7 @@ def progress(phase,*values):
     with mutex:state.update(phase=phase,detail=list(values))
 def process(args):
     try:
-        path=pipeline(**args,log=progress)
+        with director.exclusive():path=pipeline(**args,log=progress)
         quality=json.loads((args['output']/'quality.json').read_text('utf8'))
         with mutex:state.update(phase='done',result=register(path),quality=quality)
     except Exception as ex:
@@ -79,12 +80,21 @@ def api(action,d):
         return {}
     if action=='status':
         with mutex:return state.copy()
-    if action=='run':
+    if action=='ai_status':
+        d=director.jobdir(d['job'])
+        result=director.read(d/'status.json')
+        if result['phase']=='finish':
+            result.update(result=register(d/'take/dance.mp4'),quality=director.read(d/'take/quality.json'))
+        return result
+    if action in ('run','ai'):
         with mutex:
             check(not state['busy'],'已有任务运行中')
             job=ROOT/(time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:6])
             bg=paths[d['background']] if d.get('background') else ''
             args=dict(background=bg,video=paths[d['movie']],model=paths[d['model']],motion=paths.get(d.get('motion'),''),output=job,width=int(d['width']),seconds=float(d['seconds']),start=float(d['start']),style=d.get('style','signal'))
+            if action=='ai':
+                args.pop('output')
+                return director.new(**args)
             state.clear();state.update(busy=True,phase='prepare',project=job.name)
             threading.Thread(target=process,args=(args,),daemon=False).start()
             return state.copy()
