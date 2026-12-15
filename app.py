@@ -131,6 +131,8 @@ class Handler(http.BaseHTTPRequestHandler):
         if not self.valid():return self.send_error(403)
         if self.path in ('/dj.svg','/beat.svg'):
             return self.respond((HERE/self.path[1:]).read_bytes(),'image/svg+xml')
+        if self.path=='/whale-girl.png':
+            return self.respond((HERE/'whale-girl.png').read_bytes(),'image/png')
         if self.path=='/fonts/SmileySans-Oblique.ttf.woff2':
             return self.respond((HERE/self.path[1:]).read_bytes(),'font/woff2')
         if self.path in ['/','/ui.js','/style.css']:
