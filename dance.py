@@ -74,6 +74,33 @@ def review(movie,action='list',frame=0,box=None,text='',key='',status='open'):
             else:raise ValueError('未知审片操作')
             save(file,data)
             return data
+STYLES=('signal','day','orbit','plain')
+def prepare_background(src,project,width):
+    """Resolve once at import time and keep a portable, exact-size backdrop."""
+    if not src:return None
+    p=Path(src).resolve()
+    check(p.is_file() and p.suffix.lower() in ('.png','.jpg','.jpeg','.webp'),'背景请选 PNG、JPEG 或 WebP 图片')
+    check(p.stat().st_size<=48*1024**2,'背景图片过大，请先缩小至 48 MB 以内')
+    data=np.fromfile(p,dtype=np.uint8)
+    img=cv.imdecode(data,cv.IMREAD_COLOR if p.suffix.lower() in ('.jpg','.jpeg') else cv.IMREAD_UNCHANGED)
+    check(img is not None and img.size,'无法解码背景图片，请换一张图片')
+    if img.dtype==np.uint16:img=cv.convertScaleAbs(img,alpha=1/257)
+    if img.ndim==2:img=cv.cvtColor(img,cv.COLOR_GRAY2BGR)
+    h,w=img.shape[:2]
+    height=width*5//4
+    cw=min(w,max(1,round(h*width/height)))
+    ch=min(h,max(1,round(w*height/width)))
+    x=(w-cw)//2;y=(h-ch)//2
+    crop=img[y:y+ch,x:x+cw]
+    if crop.shape[2]==4:
+        a=crop[:,:,3]
+        crop=cv.cvtColor(crop,cv.COLOR_BGRA2BGR) if a.min()==255 else (
+            (crop[:,:,:3].astype(np.float32)-255)*(a[:,:,None].astype(np.float32)/255)+255.5).clip(0,255).astype(np.uint8)
+    out=cv.resize(crop,(width,height),interpolation=cv.INTER_AREA if cw>=width else cv.INTER_CUBIC)
+    ok,buf=cv.imencode('.png',out)
+    check(ok,'背景处理失败')
+    buf.tofile(project/'background.png')
+    return 'background.png'
 def render(project,log):
     cfg=json.loads((project/'scene.json').read_text('utf8'))
     frames=project/'frames'
@@ -85,6 +112,11 @@ def render(project,log):
         with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf8',errors='replace') as proc:
             for line in proc.stdout:
                 trace.write(line)
+                for tag,msg in (('FINGERS ','核对手指动画轨道'),('HAND MESH CONTACT','复查双手相交'),('HAND MESH ','检查左右手蒙皮'),('SKIRT ','复核裙摆与腿部间距'),('CONTACT ','检查落脚和全身取景')):
+                    if line.startswith(tag):
+                        trace.flush()
+                        log('render',0,cfg['frames'],msg)
+                        break
                 if line.startswith('DANCE_FRAME'):
                     trace.flush()
                     log('render',int(line.split()[1]),cfg['frames'])
@@ -102,7 +134,7 @@ def render(project,log):
         f=frames/f'f{i+1:06d}.png'
         if not frames.is_symlink() and f.resolve().parent==project/'frames' and not f.is_symlink():f.unlink()
     return str(dest)
-def pipeline(video,model,output,motion='',seconds=5,start=0,width=320,style='signal',log=lambda *a:emit(progress=a)):
+def pipeline(video,model,output,motion='',seconds=5,start=0,width=320,style='signal',log=lambda *a:emit(progress=a),background=''):
     guard()
     video=Path(video).resolve()
     pmx=resolve_role(Path(model).resolve())
@@ -110,10 +142,12 @@ def pipeline(video,model,output,motion='',seconds=5,start=0,width=320,style='sig
     check(pmx.suffix.lower()=='.pmx' and pmx.is_file(),'请提供已绑定的 PMX 及完整贴图目录')
     check(video.is_file() and not project.exists(),'视频不存在或目标目录已占用')
     check(width in [240,320,480,720] and seconds>=0 and start>=0,'参数超出范围')
-    check(style in ('signal','plain'),'未知渲染风格')
+    check(style in STYLES,'未知渲染风格')
     diag=doctor()
     check(diag['blender'] and diag['mmd_tools'],'请先安装 Blender 和 MMD Tools')
     project.mkdir(parents=True)
+    backdrop=prepare_background(background,project,width)
+    reuse=bool(motion)
     if not motion:
         check(not diag['missing'],'缺少模型，请运行 doctor')
         log('capture')
@@ -124,16 +158,16 @@ def pipeline(video,model,output,motion='',seconds=5,start=0,width=320,style='sig
     try:
         # Same centered root convention as the project's sky_motion VMD pass.
         take.motion['trans']=np.tile([0.,1.16,0.],(take.count,1))
-        if style=='signal' and take.count>2:
+        if take.count>2:
             from scipy.spatial.transform import Rotation
             from scipy.ndimage import gaussian_filter1d
             q=Rotation.from_rotvec(take.motion['poses'].reshape(-1,3)).as_quat().reshape(take.count,52,4)
             q[1:]*=np.cumprod(np.where((q[:-1]*q[1:]).sum(-1)<0,-1,1),axis=0)[...,None]
-            for a,z,sigma in [(0,16,.82),(16,22,.72),(22,52,1.12)]:
+            for a,z,sigma in [(0,16,.82),(16,22,.72),(22,52,.74)]:
                 q[:,a:z]=gaussian_filter1d(q[:,a:z],sigma,axis=0,mode='nearest')
             take.motion['poses']=Rotation.from_quat(q.reshape(-1,4)).as_rotvec().reshape(take.count,52,3)
         take.export(project/'motion.vmd',log)
-        save(project/'scene.json',dict(frames=take.count,video=str(video),first=take.first,model=str(pmx),motion=str(Path(motion).resolve()),motion_start=take.start,style=style,width=width,samples=3 if width<=320 else 6))
+        save(project/'scene.json',dict(frames=take.count,background=backdrop,source='npz' if reuse else 'video',video=str(video),first=take.first,model=str(pmx),motion=str(Path(motion).resolve()),motion_start=take.start,style=style,width=width,samples=3 if width<=320 else 6))
     finally:take.close()
     return render(project,log)
 def main():
@@ -144,10 +178,11 @@ def main():
     r=cmds.add_parser('render')
     for k in ['video','model','output']:r.add_argument('--'+k,required=True)
     r.add_argument('--motion',default='')
+    r.add_argument('--background',default='',help='Optional still image (PNG/JPEG/WebP). Default is solid white.')
     r.add_argument('--start',type=float,default=0)
     r.add_argument('--seconds',type=float,default=5)
     r.add_argument('--width',type=int,choices=[240,320,480,720],default=320)
-    r.add_argument('--style',choices=['signal','plain'],default='signal')
+    r.add_argument('--style',choices=STYLES,default='signal')
     c=cmds.add_parser('comments')
     c.add_argument('movie')
     c.add_argument('--action',choices=['list','add','update'],default='list')
@@ -158,9 +193,11 @@ def main():
     c.add_argument('--status',choices=['open','done','archived'],default='open')
     args=vars(p.parse_args());cmd=args.pop('cmd')
     if cmd=='doctor':emit(**doctor())
-    if cmd=='schema':emit(version=1,commands={k:v.format_usage() for k,v in cmds.choices.items()},coordinates='xywh normalized from upper left; frame starts at 0, blender_frame at 1',input='30fps video + PMX with textures; optional matching FlowHMR NPZ',outputs=['motion.vmd','dance.blend','dance.mp4','scene.json'])
+    if cmd=='schema':emit(version=2,styles=STYLES,background='center crop 4:5, white when omitted',commands={k:v.format_usage() for k,v in cmds.choices.items()},coordinates='xywh normalized from upper left; frame starts at 0, blender_frame at 1',input='30fps video + PMX with textures; optional matching FlowHMR NPZ',outputs=['motion.vmd','dance.blend','dance.mp4','scene.json','quality.json'])
     if cmd=='comments':emit(**review(**args))
-    if cmd=='render':emit(output=pipeline(**args))
+    if cmd=='render':
+        movie=Path(pipeline(**args))
+        emit(output=str(movie),quality=json.loads(movie.with_name('quality.json').read_text('utf8')))
 if __name__=='__main__':
     try:main()
     except Exception as e:emit(error=str(e));sys.exit(1)

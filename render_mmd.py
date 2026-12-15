@@ -8,7 +8,8 @@ cfg=json.loads((folder/'scene.json').read_text('utf8'))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode=True
 import toon,stage
-game=cfg.get('style')=='signal'
+style=cfg.get('style','signal')
+game=style!='plain'
 bpy.ops.wm.read_factory_settings(use_empty=True)
 try:
     import addon_utils
@@ -40,9 +41,10 @@ status=bpy.ops.mmd_tools.import_model(filepath=str(pmx),scale=.08,types={'MESH',
 assert 'FINISHED' in status,status
 arm=next(o for o in s.objects if o.type=='ARMATURE')
 rig=arm.pose.bones
-special=next((o for o in s.objects if o.type=='MESH' and toon.layered(o)),None) if game else None
+meshes=[o for o in s.objects if o.type=='MESH']
+special=next((o for o in meshes if toon.layered(o)),None) if game else None
 if special:
-    toon.shade(special)
+    toon.shade(special,style)
     print('TOON layered PMX',special.name,flush=True)
 for k in ('頭','センター','上半身','下半身'):
     if k not in rig:raise ValueError('Missing MMD bone '+k)
@@ -57,13 +59,17 @@ for mat in bpy.data.materials:
     link=nt.links.new
     t=node('TexImage');t.image=image
     dot=node('VectorMath');dot.operation='DOT_PRODUCT'
-    dot.inputs[1].default_value=(-.42,-.72,.55)
+    key,band,*_=toon.LOOKS[style]
+    dot.inputs[1].default_value=Vector(key).normalized()
     link(node('NewGeometry').outputs['Normal'],dot.inputs[0])
     ramp=node('ValToRGB')
     dark,light=ramp.color_ramp.elements
-    dark.position=.12;dark.color=(.64,.55,.70,1)
-    light.position=.26
-    link(dot.outputs['Value'],ramp.inputs[0])
+    dark.position=(band[0]+1)/2;light.position=(band[1]+1)/2
+    dark.color={'signal':(.48,.38,.53,1),'day':(.78,.71,.69,1),'orbit':(.39,.43,.73,1)}.get(style,(.64,.55,.70,1))
+    light.color={'day':(1.15,1.085,1,1),'orbit':(1.035,1.09,1.19,1)}.get(style,(1,1,1,1))
+    shift=node('Math');shift.operation='MULTIPLY_ADD';shift.inputs[1].default_value=.5;shift.inputs[2].default_value=.5
+    link(dot.outputs['Value'],shift.inputs[0])
+    link(shift.outputs[0],ramp.inputs[0])
     mul=node('MixRGB');mul.blend_type='MULTIPLY';mul.inputs[0].default_value=1
     link(t.outputs['Color'],mul.inputs[1]);link(ramp.outputs[0],mul.inputs[2])
     emit=node('Emission');link(mul.outputs[0],emit.inputs[0])
@@ -86,7 +92,7 @@ for p in rig:
 s.frame_start=1;s.frame_end=cfg['frames']
 s.render.fps=30
 s.frame_set(1)
-feet=stage.performance(s,arm,special,cfg,folder) if game else None
+feet,skirt,quality=stage.performance(s,arm,special or max(meshes,key=lambda m:len(m.data.vertices)),cfg,folder)
 bpy.ops.object.camera_add(location=(0,-6,0),rotation=(math.pi/2,0,0))
 cam=s.camera=bpy.context.object
 cam.data.type='ORTHO'
@@ -100,6 +106,7 @@ if game:
     projection=np.array([[1,0,0],[0,math.sin(.156),math.cos(.156)]])
 for f in range(1,s.frame_end+1):
     s.frame_set(f)
+    skirt.measure(f)
     if game:
         dg=bpy.context.evaluated_depsgraph_get()
         for obj in visible:
@@ -117,13 +124,17 @@ for f in range(1,s.frame_end+1):
             w=arm.matrix_world@v
             for k in (0,2):
                 lo[k]=min(lo[k],w[k]);hi[k]=max(hi[k],w[k])
+if skirt.stats.get('check_frames'):quality['warnings'].append('裙摆与腿部碰撞代理仍有重叠，请查看标出的帧')
+(folder/'quality.json').write_text(json.dumps(quality,ensure_ascii=False,indent=2,allow_nan=False),'utf8')
+print('QUALITY',quality,flush=True)
 span=hi.z-lo.z
 if not .1<span<20:raise ValueError('Invalid skeleton bounds')
 cam.location.x=(hi.x+lo.x)/2
 cam.location.z=(hi.z+lo.z)/2+.045*span
 cam.data.ortho_scale=max(span*(1.265 if game else 1.32),(hi.x-lo.x)*1.49)
 if game:
-    stage.studio(s,cam,span,feet)
+    if 'background' not in cfg:stage.studio(s,cam,span,feet)  # historical jobs
+    else:cam.rotation_euler.x=math.pi/2-.156
     if np.isfinite(bounds).all():
         w,h=bounds[1]-bounds[0]
         x,z=bounds.mean(0)
@@ -132,6 +143,46 @@ if game:
         cam.location.z=(z+6*math.sin(.156))/math.cos(.156)
         cam.data.ortho_scale=max(h/.876,w/.702)
 s.frame_set(1)
+if 'background' in cfg:
+    # Composite in linear light to preserve antialiased hair and outline edges.
+    s.render.film_transparent=True
+    s.use_nodes=True
+    nt=s.node_tree;nt.nodes.clear()
+    layer=nt.nodes.new('CompositorNodeRLayers');layer.location=(-400,-180)
+    over=nt.nodes.new('CompositorNodeAlphaOver')
+    over.inputs[1].default_value=(1,1,1,1)
+    if cfg['background']:
+        pic=nt.nodes.new('CompositorNodeImage');pic.location=(-400,200)
+        pic.image=bpy.data.images.load(str(folder/cfg['background']))
+        pic.image.pack()
+        plate=pic.outputs[0]
+        if feet is not None and game:
+            # A soft foot contact mask moves in camera space on uploaded photos only.
+            w,h=s.render.resolution_x,s.render.resolution_y
+            pixels=h/cam.data.ortho_scale
+            y,x=np.ogrid[:h,:w]
+            mask=np.zeros((h,w,4),dtype=np.float32)
+            mask[...,3]=.53*np.exp(-(((x-w/2)/(.085*pixels))**2+((y-h/2)/(.022*pixels))**2))
+            shadow=bpy.data.images.new('Sole falloff',width=w,height=h,alpha=True)
+            shadow.pixels.foreach_set(mask.ravel());shadow.pack()
+            stamp=nt.nodes.new('CompositorNodeImage');stamp.image=shadow;stamp.location=(-1010,440)
+            pic.location=(-1010,900)
+            for k in range(2):
+                move=nt.nodes.new('CompositorNodeTranslate');move.location=(-780,750-k*260)
+                mix=nt.nodes.new('CompositorNodeAlphaOver');mix.location=(-530+k*230,970-k*320)
+                nt.links.new(stamp.outputs[0],move.inputs[0])
+                nt.links.new(plate,mix.inputs[1]);nt.links.new(move.outputs[0],mix.inputs[2])
+                for i,(pos,dist) in enumerate(zip(feet[0][:,k],feet[1][:,k])):
+                    dx=(pos[0]-cam.location.x)*pixels
+                    dy=((pos[1]-cam.location.y)*math.sin(.156)-cam.location.z*math.cos(.156))*pixels
+                    for port,val in ((move.inputs[1],dx),(move.inputs[2],dy),(mix.inputs[0],max(0.,1.-dist*7))):
+                        port.default_value=float(val)
+                        port.keyframe_insert('default_value',frame=i+1)
+                plate=mix.outputs[0]
+        nt.links.new(plate,over.inputs[1])
+    nt.links.new(layer.outputs['Image'],over.inputs[2])
+    out=nt.nodes.new('CompositorNodeComposite');out.location=(300,0)
+    nt.links.new(over.outputs[0],out.inputs[0])
 s.render.filepath='//frames/f'
 if not (folder/'dance.blend').exists():
     bpy.ops.wm.save_as_mainfile(filepath=str(folder/'dance.blend'),relative_remap=True)

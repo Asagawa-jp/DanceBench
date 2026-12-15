@@ -61,7 +61,7 @@ if stage=='detect':
   if pct!=last[0]:
    last[0]=pct;rest()
    if pct%10==0:print(which,pct,msg)
- try:engine.process_video(str(video),str(folder.parent.absolute()),static_camera=True,sam_chunk_size=1,sam_hand_stride=2,progress_callback=progress)
+ try:engine.process_video(str(video),str(folder.parent.absolute()),static_camera=True,sam_chunk_size=1,sam_hand_stride=1,progress_callback=progress)
  except Saved:pass
  assert cam.exists() and boxes.exists()
  mark('Tracked '+name)
@@ -154,7 +154,7 @@ def shared_jit(src,*args,**kwargs):
   mark('after mhr')
  return mhr_cache[key]
 torch.jit.load=shared_jit
-sam=build_sam3d_extractor(device,use_compile=False,frame_batch_size=1,hand_stride=2)
+sam=build_sam3d_extractor(device,use_compile=False,frame_batch_size=1,hand_stride=1)
 torch.jit.load=jit_orig
 mhr_cache.clear()
 finish_load(sam.estimator.model)
@@ -177,7 +177,7 @@ print('camera keys',camera.files)
 ix=np.clip(np.arange(frames)-first,0,n-1)
 k=camera['K']
 assert len(k)==n
-kw=dict(bbox_xyxy=torch.tensor(det['bbox'][ix],dtype=torch.float32),K_all=torch.tensor(k[ix],dtype=torch.float32),frame_batch_size=1,sam_hand_stride=2)
+kw=dict(bbox_xyxy=torch.tensor(det['bbox'][ix],dtype=torch.float32),K_all=torch.tensor(k[ix],dtype=torch.float32),frame_batch_size=1,sam_hand_stride=1)
 def progress(stage,done,count,msg):
  if done%2==0:rest()
 gc.collect();torch.cuda.empty_cache()
@@ -210,7 +210,12 @@ for start in range(first,last+1,60):
  chunks.append(tok)
  mark(f'{name} {end}/{last+1}')
 tokens=torch.cat(chunks)
-assert tokens.shape==(n,3072)
+assert tokens.shape==(n,3072) and torch.isfinite(tokens).all()
+for index,side in enumerate(('left','right'),start=1):
+ hand=tokens[:,index*1024:(index+1)*1024]
+ seen=int((hand.abs().sum(1)>0).sum().item())
+ mark(f'hand features {side} {seen}/{n}, stride=1')
+ if not seen:raise ValueError(f'No {side} hand features were extracted')
 torch.save(tokens,feature.with_suffix('.part'))
 feature.with_suffix('.part').replace(feature)
 mark('complete '+name)

@@ -1,18 +1,58 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="session" content="__SESSION__"><title>DanceBench · 舞蹈工作台</title><link rel="stylesheet" href="style.css"></head>
-<body><header><div class="line"><b class="logo"><svg width="34" height="34" viewBox="0 0 34 34"><rect width="34" height="34" rx="10" fill="#baf6ab"/><path d="M9 23L15 9l3 15 7-15" fill="none" stroke="#13271b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>DanceBench</b><nav><button id="create" class="selected">动画生成</button><button id="review">审片批注</button></nav><button id="files">工作目录 ↗</button></div></header>
-<main><section id="make"><div class="top"><div><small>01 / MOTION STUDIO</small><h1>让角色跟着你跳舞</h1></div><span id="env">环境检测中…</span></div>
-<div class="grid"><article class="assets"><h2>素材架 <button id="asset" title="选择本地视频或模型">＋ 导入</button></h2><div id="shelf"></div><p>拖入右侧对应区域，或点击素材直接选用。</p></article><article><h2>舞蹈原片 <em>01</em></h2><button class="drop" id="movie"><video id="thumb" muted playsinline loop hidden></video><div><strong>＋</strong>拖入原舞视频<p>MP4 · 单人全身 · 固定镜头</p></div></button><p id="clip">点击也可以打开本地视频。</p></article>
-<article><h2>角色 <em>02</em></h2><button class="drop violet" id="model"><img id="poster" hidden><div><strong>＋</strong>拖入角色模型<p>首次选 PMX · 以后可以直接选图</p></div></button><div class="row"><span id="pmx">还没有选择模型</span><button id="cover">添加封面图</button></div><div id="library"></div></article>
-<article class="settings"><h2>生成设置 <em>03</em></h2><label>取样时长</label><div id="length" class="chips"><button data-v="5" class="on">5 秒</button><button data-v="10">10 秒</button><button data-v="15">15 秒</button><button data-v="0">全段</button></div>
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="session" content="__SESSION__">
+<title>DanceBench · 舞蹈工作台</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<svg id="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 18V6a2 2 0 0 1 2-2h5l3 3h7a1 1 0 0 1 1 1v2H6l-2 9h15l3-9h-2"/></symbol>
+<symbol id="reel" viewBox="0 0 24 24"><path d="m3 10 17-4-1-4L2 6l1 4v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9H3Zm3-5 3 3m3-4 3 3"/><path d="m10 13 4 2.5-4 2.5Z"/></symbol>
+<symbol id="bubble" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M8 9h8m-8 4h4"/></symbol>
+<symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5Z M2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+<symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.4"/><path d="m4 18 5-5 3 3 5-6 4 5"/></symbol>
+<symbol id="tune" viewBox="0 0 24 24"><path d="M2 7h4m6 0h10M2 17h10m6 0h4"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+</defs></svg>
+<header><div class="line">
+<b class="logo"><svg viewBox="0 0 54 46" aria-hidden="true"><path fill="#7351f3" d="M10 5h18c28 0 20 36-4 36H10l8-23h10l-5 14c12 0 16-18 5-18H7Z"/><path fill="#3e3366" d="M6 18h8l-3 8H3Z"/><path fill="#ff80ac" d="M43 0Q44 9 54 10Q44 11 43 21Q42 11 32 10Q42 9 43 0"/></svg>DanceBench</b>
+<nav><button id="create" class="selected"><svg><use href="#reel"/></svg>动画生成</button><button id="review"><svg><use href="#bubble"/></svg>审片批注</button></nav>
+<div class="utilities"><span id="env">检查环境中</span><button id="files"><svg><use href="#folder"/></svg>工作目录</button></div></div></header>
+<main><section id="make">
+<div class="desk">
+<aside class="assets"><div class="title"><h2><svg><use href="#layers"/></svg>素材架</h2><button id="asset" title="添加本机 MP4、PMX 或背景图"><svg><use href="#plus"/></svg>导入</button></div>
+<div id="shelf"></div><div class="help">点击或拖动素材到对应位置。模型请保留完整贴图目录。<a href="https://www.aplaybox.com/" target="_blank" rel="noreferrer noopener">去模之屋找模型 ↗</a></div></aside>
+<section class="canvas">
+<div class="title"><h1>舞蹈合成</h1><span class="ratio">4 : 5　/　30 FPS</span></div>
+<div class="pair"><div class="slot">
+<button class="drop" id="movie" aria-label="选择舞蹈原片"><video id="thumb" muted playsinline loop hidden></video><div class="prompt">
+<img src="/beat.svg" alt=""><strong>添加舞蹈原片</strong><small>MP4 · 单人全身入镜</small></div></button>
+<div class="caption" id="clip">点击选择视频或从素材架拖入</div></div>
+<div class="slot"><button class="drop" id="model" aria-label="选择角色模型"><img id="poster" alt="角色封面" hidden><div class="prompt">
+<img src="/dj.svg" alt=""><strong id="modelTitle">添加角色模型</strong><small id="modelTip">PMX · 或已绑定的角色图</small></div></button>
+<div class="caption"><span id="pmx">还没选择角色</span><button id="cover">绑定封面</button></div></div></div>
+<div id="library"></div>
+<div class="bgline"><button id="background" class="drop" aria-label="上传背景图片">
+<span class="preview"><svg><use href="#photo"/></svg><img alt="" id="backdrop" hidden></span>
+<span class="bginfo"><strong>画面背景 <small>可选</small></strong><span id="bgname">留空为纯白 · PNG、JPG、WebP</span></span>
+<span class="pickbg">＋ 上传背景</span></button><button id="unbg" hidden>恢复纯白</button></div>
+</section>
+<aside class="settings"><div class="title"><h2><svg><use href="#tune"/></svg>生成设置</h2><button id="reset">重置</button></div>
+<label>角色光影</label><div id="looks" class="chips">
+<button data-v="signal" class="on">霓虹赛璐璐<small>鲜明对比</small></button>
+<button data-v="day">晴空柔光<small>暖光细线</small></button>
+<button data-v="orbit">星轨冷光<small>蓝紫轮廓</small></button>
+<button data-v="plain">素色预览<small>基础着色</small></button></div>
+<label>生成时长</label><div id="length" class="chips"><button data-v="5" class="on">5 秒</button><button data-v="10">10 秒</button><button data-v="15">15 秒</button><button data-v="0">全段</button></div>
 <input type="hidden" id="duration" value="5">
-<label>渲染风格</label><div id="looks" class="chips"><button data-v="signal" class="on">霓虹赛璐璐</button><button data-v="plain">素色预览</button></div>
-<label>竖版尺寸 · 30 fps</label><div id="size" class="chips"><button data-v="240">240</button><button data-v="320" class="on">320</button><button data-v="480">480</button><button data-v="720">720</button></div>
+<label>输出宽度 <span id="dimensions">320 × 400 px</span></label><div id="size" class="chips"><button data-v="240">240</button><button data-v="320" class="on">320</button><button data-v="480">480</button><button data-v="720">720</button></div>
 <input id="quality" type="hidden" value="320">
-<details class="options"><summary>更多设置</summary><label for="start">从第几秒开始</label><input id="start" type="number" min="0" value="0" step="0.1"><label>动作来源</label><button id="motion">自动提取 · 可选已有 NPZ</button><button id="clear" hidden>恢复自动提取</button></details><button class="primary" id="go">生成动画　→</button><p>输出 MP4、VMD 和 Blender 工程</p></article></div>
-<article class="bar"><b id="stage">等待素材</b><div id="steps"><span>动捕</span><span>VMD</span><span>渲染</span><span>合成</span></div><span id="hint">原片与角色只在本机处理</span><button id="see" hidden>进入审片 →</button></article><progress id="prog" hidden></progress>
-<details><summary>角色图片怎么用？</summary><p>在素材架点「导入」添加本地文件，或将 MP4 和完整的模型目录放在工作目录的「素材」文件夹中，刷新页面。首次选择模型后，可以绑定一张图片作为角色卡。下次点击角色卡即可复用 PMX。图片不参与建模。模型移动后要重新选择。</p></details></section>
-<section id="watch" hidden><div class="top"><div><small>02 / FRAME REVIEW</small><h1>审片批注</h1></div><button id="open">打开本地 MP4 ＋</button></div>
+<details class="options"><summary>起始时间与动作文件</summary><label for="start">起始秒数</label><input id="start" type="number" min="0" value="0" step="0.1"><button id="motion">自动提取 · 可用已有 NPZ</button><button id="clear" hidden>恢复自动提取</button></details>
+<div class="ready"><p id="auto">自动识别手指 · 兼容骨骼启用碰撞</p><button class="primary" id="go">生成动画</button></div></aside>
+</div><div class="bar"><b id="stage">等待素材</b><div id="steps"><span>动捕</span><span>VMD</span><span>渲染</span><span>合成</span></div><span id="hint" aria-live="polite">素材只在本机处理</span><button id="see" hidden>进入审片 →</button></div><progress id="prog" hidden></progress>
+<details id="report" hidden><summary id="score"></summary><p id="warnings"></p></details>
+<details class="how"><summary>如何使用角色图和背景图？</summary><p>首次导入 PMX 和贴图，再点「绑定封面」。以后可用相同图片直接选中模型。封面只用来找回 PMX。背景请单独上传，会居中裁成 4∶5，透明部分衬白。可在模之屋查找模型，请确认作者允许你的使用方式。</p></details>
+</section>
+<section id="watch" hidden><div class="title"><h1>审片批注</h1><button id="open"><svg><use href="#plus"/></svg>打开本地 MP4</button></div>
 <div class="workspace"><article><div id="stagebox"><p id="empty">打开成片，暂停后点击或框选要修改的地方</p><div id="screen" hidden><video id="player" playsinline></video><img id="still" hidden><div id="overlay"></div></div></div>
 <input id="timeline" type="range" min="0" max="0" value="0" aria-label="时间轴"><div id="pins"></div><div class="row"><button id="back">−1 帧</button><button id="play">播放</button><button id="next">+1 帧</button><span id="time">00:00.000</span></div></article>
-<article><h2>修改意见 <em id="num">0</em></h2><p id="where">点击画面标记位置，拖动可框选</p><textarea id="note" maxlength="2000" placeholder="比如，右手指穿过脸颊，手腕往外移一点。"></textarea><button class="primary" id="add">保存批注</button><p>自动保存原帧截图和 JSON，可交给 AI 读取。</p><div id="notes"></div></article></div></section><div id="error" hidden role="alert"></div>
-<footer>DanceBench　 /　MMD <span>FlowHMR　·　Blender　·　FFmpeg</span></footer></main><script src="ui.js"></script></body></html>
+<article class="notes"><h2>修改意见 <em id="num">0</em></h2><p id="where">点击画面标记位置，拖动可框选</p><textarea id="note" maxlength="2000" placeholder="比如，右手指穿过脸颊，手腕往外移一点。"></textarea><button class="primary" id="add">保存批注</button><p>自动保存原帧截图和 JSON，可交给 AI 读取。</p><div id="notes"></div></article></div></section><div id="error" hidden role="alert"></div>
+
+</main><script src="/ui.js"></script></body></html>

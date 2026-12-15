@@ -30,7 +30,14 @@ def layered(o):
   if mat.name!='髮+' and (not tex or not tex.image):return False
  return True
 
-def shade(o):
+# Each preset controls the key, band transition and ink separately from the plate.
+LOOKS={
+ 'signal':((-.58,-.78,.73),(-.22,-.091),(.107,.039,.067,1),.00143,(.103,.112,.13,1)),
+ 'day':((.48,-.62,.89),(-.38,.23),(.158,.085,.097,1),.00084,(.125,.093,.054,1)),
+ 'orbit':((-.83,-.56,.35),(-.04,.072),(.038,.033,.11,1),.00112,(.12,.23,.39,1)),
+ 'plain':((-.42,-.72,.55),(.12,.26),(.09,.09,.09,1),0,(0,0,0,1))}
+def shade(o,style='signal'):
+ key_dir,band,ink_color,ink_width,rim_color=LOOKS[style]
  ng=b.data.node_groups.new('PMX • single surface hair','GeometryNodeTree')
  for d in ['INPUT','OUTPUT']:ng.interface.new_socket(name='Geometry',in_out=d,socket_type='NodeSocketGeometry')
  gi=ng.nodes.new('NodeGroupInput');go=ng.nodes.new('NodeGroupOutput');sel=ng.nodes.new('GeometryNodeMaterialSelection');dele=ng.nodes.new('GeometryNodeDeleteGeometry')
@@ -114,7 +121,7 @@ def shade(o):
   if hair:
    tip=tex('sp.png','Bang highlight mask')
   sat=new('HueSaturation')
-  put(sat.inputs['Saturation'],1.015 if hair else 1.04 if skin else 1.07);put(sat.inputs['Color'],col);col=sat.outputs[0]
+  put(sat.inputs['Saturation'],(.97 if style=="day" else 1.12 if style=="orbit" and not skin else 1.015 if hair else 1.04 if skin else 1.07));put(sat.inputs['Color'],col);col=sat.outputs[0]
   def ndotl(direction):
    dot=new('VectorMath','Studio key direction',operation='DOT_PRODUCT')
    put(dot.inputs[0],new('NewGeometry').outputs['Normal']);put(dot.inputs[1],Vector(direction).normalized())
@@ -144,7 +151,7 @@ def shade(o):
     col=mix(uvspot(.892,.115,.016,.013,.31),col,(2,2,2,1),'ADD')
    surf=expose(col,1.15 if name=='目' else 1.08 if name=='目光' else .986 if name=='白目' else 1)
   else:
-   facing=ndotl((-.58,-.78,.73))
+   facing=ndotl(key_dir)
    if face:
     uv=new('TexCoord').outputs['UV']
     lc=uvspot(.36,.556,.118,.065,1,uv);rc=uvspot(.64,.556,.118,.065,1,uv)
@@ -159,13 +166,19 @@ def shade(o):
     if hair: shadow=(.764,.54,.64,1);lit=(1.115,1.19,1.178,1)
     elif skin:shadow=(.81,.56,.55,1);lit=(1.21,1.16,1.16,1)
     else:shadow=(.48,.53,.65,1);lit=(1.16,1.20,1.24,1)
-    ramp=mix(fade(facing,-.22,-.091),shadow,lit,name='Key band')
+    if style=='day':
+     shadow=(.86,.704,.71,1) if skin else (.71,.72,.82,1)
+     lit=(1.28,1.205,1.105,1)
+    elif style=='orbit':
+     shadow=(.745,.51,.625,1) if skin else (.39,.425,.725,1)
+     lit=(1.21,1.16,1.19,1) if skin else (1.07,1.19,1.38,1)
+    ramp=mix(fade(facing,*band),shadow,lit,name='Key band')
     col=mix(1,col,ramp,'MULTIPLY')
     if hair:
      col=mix(.72,col,mix(fade(facing,.22,.89),(1,.91,.88,1),(1.05,1.08,1.074,1)),'MULTIPLY')
      lightness=new("RGBToBW");put(lightness.inputs[0],col)
      col=mix(mathnode("MULTIPLY",.22,fade(lightness.outputs[0],.147,.49)),col,(1,.646,.71,1),name="Pastel pink")
-     col=mix(mathnode('MULTIPLY',tip.outputs[1],.73),col,(1.17,1.025,1.0,1),name='Ribbon gloss')
+     col=mix(mathnode('MULTIPLY',tip.outputs[1],.45 if style=='day' else .92 if style=='orbit' else .73),col,(1.17,1.025,1.0,1),name='Ribbon gloss')
     else:
      col=mix(.29,col,mix(fade(facing,.14,.63),(.73,.73,.85,1),(1.05,1.03,1,1)),'MULTIPLY')
     ao=new('AmbientOcclusion','Narrow contact shadows');ao.samples=2;ao.inputs['Distance'].default_value=.032
@@ -173,8 +186,8 @@ def shade(o):
     col=mix(.39 if skin else .26 if hair else .39,col,oc,'MULTIPLY','Contact')
     if not skin:
      edge=new('LayerWeight');edge.inputs[0].default_value=.5
-     rim=mathnode('MULTIPLY',fade(edge.outputs['Facing'],.73,.87),fade(ndotl((.65,.27,.6)),.1,.5))
-     col=mix(rim,col,(.103,.112,.13,1),'ADD','Mint edge')
+     rim=mathnode('MULTIPLY',fade(edge.outputs['Facing'],.56 if style=='orbit' else .73,.87),fade(ndotl((.65,.27,.6)),.1,.5))
+     col=mix(rim,col,rim_color,'ADD','Edge light')
    surf=expose(col,1.012)
   if alpha:
    cut=new('MixShader');put(cut.inputs[0],alpha);put(cut.inputs[1],new('BsdfTransparent').outputs[0]);put(cut.inputs[2],surf.outputs[0]);surf=cut
@@ -188,10 +201,10 @@ def shade(o):
  ink.use_nodes=True;nt=ink.node_tree;N=nt.nodes;N.clear();L=nt.links.new
  end=new('OutputMaterial');g=new('NewGeometry');lp=new('LightPath')
  see=mathnode('MULTIPLY',mathnode('SUBTRACT',1,g.outputs['Backfacing']),lp.outputs['Is Camera Ray'])
- ink.diffuse_color=(.06,.021,.044,1)
+ ink.diffuse_color=ink_color
  ink.use_backface_culling=True
  line=new('Emission')
- put(line.inputs[0],(.107,.039,.067,1))
+ put(line.inputs[0],ink_color)
  mx=new('MixShader');put(mx.inputs[0],see);put(mx.inputs[1],new('BsdfTransparent').outputs[0]);put(mx.inputs[2],line.outputs[0])
  put(end.inputs[0],mx.outputs[0]);layout(end)
  def gn(typ,x,y):
@@ -200,7 +213,7 @@ def shade(o):
  ar=gn('GeometryNodeInputNamedAttribute',790,-240);ar.data_type='BOOLEAN';ar.inputs['Name'].default_value='Ink area'
  island=gn('GeometryNodeSeparateGeometry',1030,-100);island.domain='FACE';link(joins,0,island,0);link(ar,0,island,1)
  vn=gn('GeometryNodeInputNormal',810,-455)
- mag=gn('ShaderNodeVectorMath',1030,-450);mag.operation='SCALE';mag.inputs['Scale'].default_value=.00143
+ mag=gn('ShaderNodeVectorMath',1030,-450);mag.operation='SCALE';mag.inputs['Scale'].default_value=ink_width
  link(vn,0,mag,0)
  pos=gn('GeometryNodeSetPosition',1270,-170);link(island,0,pos,0);link(mag,0,pos,'Offset')
  paint=gn('GeometryNodeSetMaterial',1490,-150);link(pos,0,paint,0);paint.inputs['Material'].default_value=ink

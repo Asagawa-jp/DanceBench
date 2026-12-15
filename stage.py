@@ -3,6 +3,7 @@ import bpy as b, numpy as np, math
 from math import cos,sin,pi
 from mathutils import Vector
 from toon import make_foot_probe
+from cloth import Skirt
 
 def smooth(a,r):
     u=np.arange(-int(r*3),int(r*3)+1)
@@ -31,27 +32,31 @@ def arm_sample(rig,side):
         v=point-pelvis
         # Use a flared envelope around the waist, including the skirt ornaments.
         if -.24<v.z<.2 and v.y<.058:
-            r=min(.245,max(.088,.151-v.z*.65))+thickness
+            r=min(.258,max(.09,.158-v.z*.67))+thickness
             h=1-(v.x/r)**2
             if h>0:
                 blend=min(1,(v.z+.24)/.045,(.2-v.z)/.046,h*3)
-                waist=max(waist,(v.y+.93*r*math.sqrt(h)+.007)*blend)
+                waist=max(waist,(v.y+.96*r*math.sqrt(h)+.010)*blend)
     z=positions[-1].z-pelvis.z
     lift=min(.047,waist*.4)*min(1,max(0,(.115-z)/.11))
-    shift=(0,-min(.19,max(forward,waist)),lift)
+    shift=(0,-min(.208,max(forward,waist)),lift)
     return shift,positions,[(p,p.matrix.to_quaternion(),p.rotation_quaternion.copy()) for p in chain]
 
-def apply_hands(frames,rows):
+def apply_hands(frames,rows,signed=False):
     from mathutils import Quaternion
     changed=set()
     for data in zip(*rows):
         offsets=np.array([row[0] for row in data])
-        if len(data)>1:
+        if signed and len(data)>1:
+            offsets=.72*smooth(offsets,.94)+.28*offsets
+        elif len(data)>1:
             # Filter across frames so a fingertip crossing the boundary never snaps the arm.
+            raw=np.abs(offsets)
             offsets=smooth(np.maximum.reduce([np.abs(offsets),np.abs(np.vstack([offsets[:1],offsets[:-1]]))*.72,
-                                               np.abs(np.vstack([offsets[1:],offsets[-1:]]))*.72]),.90)*[1,-1,1]
+                                               np.abs(np.vstack([offsets[1:],offsets[-1:]]))*.72]),.90)
+            offsets=np.maximum(offsets,raw*.9)*[1,-1,1]
         for frame,off,(_,positions,chain) in zip(frames,offsets,data):
-            if np.linalg.norm(off)<.0005:continue
+            if not chain or np.linalg.norm(off)<.0005:continue
             shoulder,elbow,wrist=positions
             axis=wrist-shoulder
             new=axis+Vector(off)
@@ -81,11 +86,43 @@ def apply_hands(frames,rows):
     return changed
 
 
+def finger_check(arm):
+    tracks={f.data_path for f in arm.animation_data.action.fcurves if len(f.keyframe_points)}
+    rig=arm.pose.bones
+    out={'expected':30,'bound':0,'moving':0,'missing':[]}
+    for side in 'LR':
+        for name in ('親指','人指','中指','薬指','小指'):
+            for digit in ('０１２' if name=='親指' else '１２３'):
+                key=name+digit+'.'+side
+                p=rig.get(key)
+                if not p or p.path_from_id('rotation_quaternion') not in tracks:out['missing'].append(key)
+                else:out['bound']+=1
+    paths={p.path_from_id('rotation_quaternion') for p in rig if p.name.startswith(('親指','人指','中指','薬指','小指')) and p.name.endswith(('.L','.R'))}
+    changing=set()
+    for fc in arm.animation_data.action.fcurves:
+        if fc.data_path not in paths:continue
+        vals=[k.co[1] for k in fc.keyframe_points]
+        if vals and max(vals)-min(vals)>1e-4:changing.add(fc.data_path)
+    out['moving']=len(changing)
+    return out
+
 def performance(s,arm,mesh,cfg,folder):
+    skirt=Skirt(arm)
+    info=dict(fingers=finger_check(arm),skirt=skirt.stats,source=cfg.get('source','npz'),
+              background=cfg.get('background') or 'white',style=cfg['style'],warnings=[])
+    print('FINGERS',info['fingers'],flush=True)
+    if info['fingers']['missing']:info['warnings'].append('部分手指轨道未绑定，请核对 PMX 骨名')
+    if s.frame_end>2 and not info['fingers']['moving']:info['warnings'].append('未检测到手指变化')
+    if not skirt.chains:info['warnings'].append('无兼容的环形裙骨，未启用裙摆碰撞')
     rig=arm.pose.bones
     # For compatible D/EX rigs, use the sole vertices and the real skinned transforms.
-    if mesh is None or not all(name+side in mesh.vertex_groups for name in ('ひざD.','足首D.','足先EX.') for side in 'LR'):return
-    feet=make_foot_probe(mesh,rig)
+    feet=None
+    if all(name+side in mesh.vertex_groups and name+side in rig for name in ('ひざD.','足首D.','足先EX.') for side in 'LR'):
+        try:
+            feet=make_foot_probe(mesh,rig)
+            feet()
+        except ValueError:feet=None
+    info['foot_contact']=bool(feet)
     if mesh.data.shape_keys:
         keys=mesh.data.shape_keys.key_blocks
         for name,value in [('にこり',.20),('にやり',.37),('口角上げ',.4),('あ',.16)]:
@@ -95,17 +132,26 @@ def performance(s,arm,mesh,cfg,folder):
                 for dt,v in [(-3,0),(0,1),(3,0)]:
                     keys['まばたき'].value=v
                     keys['まばたき'].keyframe_insert('value',frame=f+dt)
-    try:feet()
-    except ValueError:return
     z=[];xy=[];hands=[]
     avoid=all(name+side in rig and rig[name+side].rotation_mode=='QUATERNION'
               for name in ('腕.','ひじ.','手首.') for side in 'LR')
     for f in range(1,s.frame_end+1):
         s.frame_set(f)
-        z.append(feet())
-        xy.append([tuple((p.head*.6+p.tail*.4)[:2]) for p in (rig['足先EX.L'],rig['足先EX.R'])])
+        skirt.sample()
+        if feet:z.append(feet())
+        if feet:xy.append([tuple((p.head*.6+p.tail*.4)[:2]) for p in (rig['足先EX.L'],rig['足先EX.R'])])
         if avoid:hands.append([arm_sample(rig,side) for side in 'LR'])
-    if hands:apply_hands(range(1,s.frame_end+1),hands)
+    info['arm_clearance']=avoid
+    info['arm_frames']=len(apply_hands(range(1,s.frame_end+1),hands)) if hands else 0
+    if not avoid:info['warnings'].append('无兼容的手臂骨，未启用手部避让')
+    if avoid:
+        from hand_contact import avoid_pairs
+        pair=avoid_pairs(s,mesh,rig,arm_sample,apply_hands)
+        info['hand_mesh']=pair
+        if not pair['enabled']:info['warnings'].append('无可识别的手部蒙皮，跳过双手相交检查')
+        if pair['after']:info['warnings'].append('双手仍有网格相交，请复看 F'+'、F'.join(str(f) for f in pair['after']))
+    skirt.bake()
+    if not feet:return None,skirt,info
     z=np.array(z);xy=np.array(xy)
     low=z.min(1)
     with np.load(cfg['motion']) as raw:
@@ -130,7 +176,7 @@ def performance(s,arm,mesh,cfg,folder):
         root.location=origin+Vector((a[0],a[1],z0))
         root.keyframe_insert('location',frame=i+1)
     s.frame_set(1)
-    return xy+aim[:,None,:],z+h[:,None]
+    return (xy+aim[:,None,:],z+h[:,None]),skirt,info
 
 def studio(s,cam,span,footdata):
     # Work in a 1.60 m stage space. Primitives in one indexed mesh keep BVH rebuilds small.

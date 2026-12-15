@@ -17,7 +17,7 @@ def register(path):
     paths[key]=Path(path).resolve()
     return dict(key=key,name=paths[key].name,url='/media/'+key)
 def pick(kind):
-    filters={'asset':'*.pmx *.mp4','model':'*.pmx','movie':'*.mp4','review':'*.mp4','motion':'*.npz','cover':'*.png *.jpg *.jpeg *.webp'}
+    filters={'asset':'*.pmx *.mp4 *.jpg *.jpeg *.png *.webp','background':'*.png *.jpg *.jpeg *.webp','model':'*.pmx','movie':'*.mp4','review':'*.mp4','motion':'*.npz','cover':'*.png *.jpg *.jpeg *.webp'}
     filters['model']='*.pmx *.png *.jpg *.jpeg *.webp'
     code='import tkinter as t,sys;from tkinter import filedialog as f;r=t.Tk();r.withdraw();r.attributes("-topmost",True);print(f.askopenfilename(parent=r,filetypes=[("DanceBench",sys.argv[1])]))'
     raw=subprocess.check_output([sys.executable,'-X','utf8','-c',code,filters[kind]]).decode('utf8').strip()
@@ -33,18 +33,21 @@ def pick(kind):
     return item
 def assets():
     pinned=json.loads(INDEX.read_text('utf8')) if INDEX.exists() else []
-    files=list(dict.fromkeys([p.resolve() for p in [*SHELF.rglob('*.mp4'),*SHELF.rglob('*.pmx'),*map(Path,pinned)] if p.is_file() and not p.is_symlink()]))
+    # Look for standalone backdrops only at the top level, not inside PMX texture folders.
+    pictures=[f for f in SHELF.glob('*') if f.suffix.lower() in ('.jpg','.jpeg','.webp','.png')]
+    candidates=[*pictures,*SHELF.rglob('*.mp4'),*SHELF.rglob('*.pmx'),*map(Path,pinned)]
+    files=list(dict.fromkeys(p.resolve() for p in candidates if p.is_file() and not p.is_symlink()))
     mapped={Path(t['model']).resolve():Path(t['cover']) for t in roles() if t.get('cover')}
     items=[]
     for f in files:
-        if f.suffix.lower() not in ('.mp4','.pmx'):continue
-        kind='movie' if f.suffix.lower()=='.mp4' else 'model'
+        if f.suffix.lower() not in ('.mp4','.pmx','.jpg','.jpeg','.webp','.png'):continue
+        kind={'.mp4':'movie','.pmx':'model'}.get(f.suffix.lower(),'background')
         item=register(f)
         item.update(kind=kind,bytes=f.stat().st_size)
         if kind=='movie':
             try:item.update(video_info(f))
             except ValueError:continue
-        else:
+        elif kind=='model':
             cover=mapped.get(f)
             if cover and cover.is_file():item['cover']=register(cover)
         items.append(item)
@@ -54,7 +57,8 @@ def progress(phase,*values):
 def process(args):
     try:
         path=pipeline(**args,log=progress)
-        with mutex:state.update(phase='done',result=register(path))
+        quality=json.loads((args['output']/'quality.json').read_text('utf8'))
+        with mutex:state.update(phase='done',result=register(path),quality=quality)
     except Exception as ex:
         with mutex:state.update(phase='error',error=str(ex))
     finally:
@@ -79,7 +83,8 @@ def api(action,d):
         with mutex:
             check(not state['busy'],'已有任务运行中')
             job=ROOT/(time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:6])
-            args=dict(video=paths[d['movie']],model=paths[d['model']],motion=paths.get(d.get('motion'),''),output=job,width=int(d['width']),seconds=float(d['seconds']),start=float(d['start']),style=d.get('style','signal'))
+            bg=paths[d['background']] if d.get('background') else ''
+            args=dict(background=bg,video=paths[d['movie']],model=paths[d['model']],motion=paths.get(d.get('motion'),''),output=job,width=int(d['width']),seconds=float(d['seconds']),start=float(d['start']),style=d.get('style','signal'))
             state.clear();state.update(busy=True,phase='prepare',project=job.name)
             threading.Thread(target=process,args=(args,),daemon=False).start()
             return state.copy()
@@ -124,6 +129,10 @@ class Handler(http.BaseHTTPRequestHandler):
         except Exception as e:self.respond(json.dumps(dict(message=str(e))).encode(),code=400)
     def do_GET(self):
         if not self.valid():return self.send_error(403)
+        if self.path in ('/dj.svg','/beat.svg'):
+            return self.respond((HERE/self.path[1:]).read_bytes(),'image/svg+xml')
+        if self.path=='/fonts/SmileySans-Oblique.ttf.woff2':
+            return self.respond((HERE/self.path[1:]).read_bytes(),'font/woff2')
         if self.path in ['/','/ui.js','/style.css']:
             file,mime={'/':('index.html','text/html; charset=utf-8'),'/ui.js':('ui.js','application/javascript'),'/style.css':('style.css','text/css')}[self.path]
             return self.respond((HERE/file).read_bytes().replace(b'__SESSION__',TOKEN.encode()),mime)
