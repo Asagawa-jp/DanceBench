@@ -5,6 +5,10 @@ import bpy
 from mathutils import Vector
 folder=Path(sys.argv[sys.argv.index('--')+1])
 cfg=json.loads((folder/'scene.json').read_text('utf8'))
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+sys.dont_write_bytecode=True
+import toon,stage
+game=cfg.get('style')=='signal'
 bpy.ops.wm.read_factory_settings(use_empty=True)
 try:
     import addon_utils
@@ -36,6 +40,10 @@ status=bpy.ops.mmd_tools.import_model(filepath=str(pmx),scale=.08,types={'MESH',
 assert 'FINISHED' in status,status
 arm=next(o for o in s.objects if o.type=='ARMATURE')
 rig=arm.pose.bones
+special=next((o for o in s.objects if o.type=='MESH' and toon.layered(o)),None) if game else None
+if special:
+    toon.shade(special)
+    print('TOON layered PMX',special.name,flush=True)
 for k in ('頭','センター','上半身','下半身'):
     if k not in rig:raise ValueError('Missing MMD bone '+k)
 for mat in bpy.data.materials:
@@ -78,14 +86,32 @@ for p in rig:
 s.frame_start=1;s.frame_end=cfg['frames']
 s.render.fps=30
 s.frame_set(1)
+feet=stage.performance(s,arm,special,cfg,folder) if game else None
 bpy.ops.object.camera_add(location=(0,-6,0),rotation=(math.pi/2,0,0))
 cam=s.camera=bpy.context.object
 cam.data.type='ORTHO'
 # Fit a single camera to all animated head, wrist, toe and knee positions.
 landmarks=[p for p in rig if any(k in p.name for k in ['頭','手首','中指','ひざ','足首','足先','つま先','肩']) and 'IK' not in p.name and 'ＩＫ' not in p.name]
 lo=Vector((100,100,100));hi=-lo
+if game:
+    import numpy as np
+    visible=[o for o in s.objects if o.type=='MESH' and not o.hide_render and not o.hide_get() and len(o.data.vertices)>0]
+    bounds=np.array([[math.inf,math.inf],[-math.inf,-math.inf]])
+    projection=np.array([[1,0,0],[0,math.sin(.156),math.cos(.156)]])
 for f in range(1,s.frame_end+1):
     s.frame_set(f)
+    if game:
+        dg=bpy.context.evaluated_depsgraph_get()
+        for obj in visible:
+            ev=obj.evaluated_get(dg)
+            verts=ev.data.vertices
+            if not len(verts):continue
+            coords=np.empty(len(verts)*3,np.float32)
+            verts.foreach_get('co',coords)
+            mat=projection@np.asarray(ev.matrix_world)[:3,:]
+            screen=coords.reshape(-1,3)@mat[:,:3].T+mat[:,3]
+            bounds[0]=np.minimum(bounds[0],screen.min(0))
+            bounds[1]=np.maximum(bounds[1],screen.max(0))
     for p in landmarks:
         for v in [p.head,p.tail]:
             w=arm.matrix_world@v
@@ -95,7 +121,16 @@ span=hi.z-lo.z
 if not .1<span<20:raise ValueError('Invalid skeleton bounds')
 cam.location.x=(hi.x+lo.x)/2
 cam.location.z=(hi.z+lo.z)/2+.045*span
-cam.data.ortho_scale=max(span*1.32,(hi.x-lo.x)*1.49)
+cam.data.ortho_scale=max(span*(1.265 if game else 1.32),(hi.x-lo.x)*1.49)
+if game:
+    stage.studio(s,cam,span,feet)
+    if np.isfinite(bounds).all():
+        w,h=bounds[1]-bounds[0]
+        x,z=bounds.mean(0)
+        print('Screen envelope',bounds.tolist(),flush=True)
+        cam.location.x=x
+        cam.location.z=(z+6*math.sin(.156))/math.cos(.156)
+        cam.data.ortho_scale=max(h/.876,w/.702)
 s.frame_set(1)
 s.render.filepath='//frames/f'
 if not (folder/'dance.blend').exists():

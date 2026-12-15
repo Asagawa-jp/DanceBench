@@ -5,6 +5,9 @@ from pathlib import Path
 from dance import HERE,doctor,review,pipeline,video_info,save,check,cv,roles,LIB,fingerprint,resolve_role
 ROOT=HERE/'workspace'
 ROOT.mkdir(exist_ok=True)
+SHELF=ROOT/'素材'
+SHELF.mkdir(exist_ok=True)
+INDEX=ROOT/'shelf.json'
 TOKEN=secrets.token_urlsafe(32)
 paths={}
 state=dict(busy=False,phase='ready')
@@ -14,16 +17,38 @@ def register(path):
     paths[key]=Path(path).resolve()
     return dict(key=key,name=paths[key].name,url='/media/'+key)
 def pick(kind):
-    filters={'model':'*.pmx','movie':'*.mp4','review':'*.mp4','motion':'*.npz','cover':'*.png *.jpg *.jpeg *.webp'}
+    filters={'asset':'*.pmx *.mp4','model':'*.pmx','movie':'*.mp4','review':'*.mp4','motion':'*.npz','cover':'*.png *.jpg *.jpeg *.webp'}
     filters['model']='*.pmx *.png *.jpg *.jpeg *.webp'
     code='import tkinter as t,sys;from tkinter import filedialog as f;r=t.Tk();r.withdraw();r.attributes("-topmost",True);print(f.askopenfilename(parent=r,filetypes=[("DanceBench",sys.argv[1])]))'
     raw=subprocess.check_output([sys.executable,'-X','utf8','-c',code,filters[kind]]).decode('utf8').strip()
     if not raw:return {}
+    if kind=='asset':
+        pinned=json.loads(INDEX.read_text('utf8')) if INDEX.exists() else []
+        save(INDEX,[raw]+[p for p in pinned if p!=raw])
+        return dict(imported=True)
     item=register(raw)
     if kind=='model' and Path(raw).suffix.lower()!='.pmx':
         return dict(**register(resolve_role(Path(raw))),cover=item)
     if kind in ('movie','review'):item.update(video_info(raw))
     return item
+def assets():
+    pinned=json.loads(INDEX.read_text('utf8')) if INDEX.exists() else []
+    files=list(dict.fromkeys([p.resolve() for p in [*SHELF.rglob('*.mp4'),*SHELF.rglob('*.pmx'),*map(Path,pinned)] if p.is_file() and not p.is_symlink()]))
+    mapped={Path(t['model']).resolve():Path(t['cover']) for t in roles() if t.get('cover')}
+    items=[]
+    for f in files:
+        if f.suffix.lower() not in ('.mp4','.pmx'):continue
+        kind='movie' if f.suffix.lower()=='.mp4' else 'model'
+        item=register(f)
+        item.update(kind=kind,bytes=f.stat().st_size)
+        if kind=='movie':
+            try:item.update(video_info(f))
+            except ValueError:continue
+        else:
+            cover=mapped.get(f)
+            if cover and cover.is_file():item['cover']=register(cover)
+        items.append(item)
+    return items
 def progress(phase,*values):
     with mutex:state.update(phase=phase,detail=list(values))
 def process(args):
@@ -36,6 +61,7 @@ def process(args):
         with mutex:state.update(busy=False)
 def api(action,d):
     if action=='pick':return pick(d['kind'])
+    if action=='shelf':return assets()
     if action=='init':
         return dict(doctor=doctor(),roles=[dict(model=register(row['model']),cover=register(row['cover']) if row.get('cover') else None) for row in roles() if Path(row['model']).exists()])
     if action=='bind':
@@ -53,7 +79,7 @@ def api(action,d):
         with mutex:
             check(not state['busy'],'已有任务运行中')
             job=ROOT/(time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:6])
-            args=dict(video=paths[d['movie']],model=paths[d['model']],motion=paths.get(d.get('motion'),''),output=job,width=int(d['width']),seconds=float(d['seconds']),start=float(d['start']))
+            args=dict(video=paths[d['movie']],model=paths[d['model']],motion=paths.get(d.get('motion'),''),output=job,width=int(d['width']),seconds=float(d['seconds']),start=float(d['start']),style=d.get('style','signal'))
             state.clear();state.update(busy=True,phase='prepare',project=job.name)
             threading.Thread(target=process,args=(args,),daemon=False).start()
             return state.copy()

@@ -23,21 +23,90 @@ function role(model,cover){
  $('model').querySelector('div').hidden=!!cover;
  if(cover)$('poster').src=cover.url;else $('model').querySelector('div').lastChild.textContent=model.name+' · 点击更换';
 }
+function acceptAsset(f){
+ if(f.kind==='movie') useMovie(f);else role(f,f.cover);
+ $('error').hidden=true;
+}
+function cardEvents(card,item){
+ let start,ghost;
+ const dest=$(item.kind);
+ const inside=e=>{const r=dest.getBoundingClientRect();return e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom};
+ function clear(){
+  start=null;if(ghost)ghost.remove();ghost=null;
+  dest.classList.remove('target','over');card.classList.remove('moving')
+ }
+ card.onpointerdown=e=>{
+  if(e.button||!e.isPrimary)return;
+  start=[e.clientX,e.clientY];card.setPointerCapture(e.pointerId)
+ };
+ card.onpointermove=e=>{
+  if(!start)return;
+  if(!ghost&&Math.hypot(e.clientX-start[0],e.clientY-start[1])>6){
+   ghost=card.cloneNode(true);ghost.classList.add('ghost');document.body.append(ghost);
+   card.classList.add('moving');dest.classList.add('target')
+  }
+  if(ghost){
+   ghost.style.transform='translate('+(e.clientX+14)+'px,'+(e.clientY+12)+'px) rotate(-4deg)';
+   dest.classList.toggle('over',inside(e))
+  }
+ };
+ card.onpointerup=e=>{
+  if(start&&(!ghost||inside(e)))acceptAsset(item);
+  clear()
+ };
+ card.onpointercancel=card.onlostpointercapture=clear;
+ card.onclick=e=>{if(!e.detail)acceptAsset(item)}
+}
+async function shelf(){
+ const items=await post('shelf');$('shelf').replaceChildren();
+ if(!items.length)$('shelf').textContent='导入 MP4 和 PMX 文件';
+ for(const f of items){
+  let card=document.createElement('button');card.className='asset';card.dataset.kind=f.kind;
+  const tag=document.createElement('b');tag.textContent=f.kind==='movie'?'MP4':'PMX';
+  if(f.cover||f.kind==='movie'){
+   const pic=document.createElement(f.cover?'img':'video');pic.muted=true;pic.draggable=false;
+   pic.src=f.cover?f.cover.url:f.url+'#t=0.5';tag.append(pic)
+  }
+  const name=document.createElement('div');name.textContent=f.name;
+  const hint=document.createElement('small');hint.textContent=f.kind==='movie'?'MP4  /  '+(f.frames/f.fps).toFixed(1)+' s':'PMX  /  '+(f.bytes/1048576).toFixed(1)+' MB';
+  name.append(hint);card.append(tag,name);$('shelf').append(card);cardEvents(card,f)
+ }
+ return items
+}
+$('asset').onclick=async()=>{await pick('asset');await init()};
+for(const id of ['size','looks','length']){
+ $(id).onclick=e=>{
+  const value=e.target.dataset.v;if(!value)return;
+  for(const el of $(id).children)el.classList.toggle('on',e.target===el);
+  if(id==='size')$('quality').value=value;
+  if(id==='length')$('duration').value=value;
+  if(id==='looks')selected.style=value;
+  updateGo()
+ }
+}
+function updateGo(){
+ const s=+$('duration').value;
+ $('go').textContent='生成'+(s?' '+s+' 秒':'全段')+'动画　→'
+}
 async function init(){
+ updateGo();
+ const items=await shelf();
  let {roles,doctor:d}=await post('init');
  $('env').textContent=d.blender&&d.mmd_tools&&d.flow&&d.ffmpeg?(d.missing.length?'缺少动捕文件 · '+d.missing.length+' 项，可复用 NPZ':'●　运行环境就绪'):'请先运行 Setup.cmd';
  $('library').replaceChildren();
  for(let entry of roles){
+   if(items.some(it=>it.cover&&it.name===entry.model.name))continue;
    let el=btn($('library'),entry.model.name,()=>role(entry.model,entry.cover));
    if(entry.cover){let pic=new Image();pic.src=entry.cover.url;el.prepend(pic)}
  }
 }
-$('movie').onclick=async()=>{
- const f=await pick('movie');if(!f)return;
+function useMovie(f){
  selected.movie=f.key;$('clear').click();$('thumb').hidden=false;$('thumb').src=f.url;
  $('clip').textContent=f.name+' · '+(f.frames/f.fps).toFixed(1)+' 秒';
- $('thumb').play().catch(()=>{$('thumb').hidden=true;$('clip').textContent+=' · 当前浏览器无法预览此编码'})
+ $('thumb').onloadedmetadata=()=>{$('thumb').currentTime=Math.min(.5,$('thumb').duration*.5)};
+ $('thumb').onerror=()=>{$('thumb').hidden=true;$('clip').textContent+=' · 当前浏览器无法预览此编码'}
 };
+$('movie').onclick=async()=>{const f=await pick('movie');if(f)useMovie(f)};
 $('model').onclick=async()=>{let f=await pick('model');if(f)role(f,f.cover||null)};
 $('cover').onclick=async()=>{
  if(!selected.model)throw Error('先选择已绑定的 PMX 角色，再为它添加图片。');
@@ -52,9 +121,12 @@ async function poll(){
  if(polling)return;polling=true;
  try{
  const s=await post('status');$('go').disabled=s.busy;$('stage').textContent=phases[s.phase];
+ const step=['capture','vmd','render','encode','done'].indexOf(s.phase);
+ [...$('steps').children].forEach((el,i)=>el.className=i===step?'current':i<step?'passed':'');
  $('prog').hidden=!s.busy;$('see').hidden=!s.result;
- if(s.phase==='render'){$('prog').value=s.detail[0]/s.detail[1];$('hint').textContent=s.detail.join(' / ')+' 帧'}
- else{$('prog').removeAttribute('value');$('hint').textContent=s.phase==='capture'?s.detail.join(' '):s.project||'素材只在本机处理'}
+ if(s.phase==='render'&&s.detail[0]===0){$('prog').removeAttribute('value');$('hint').textContent='导入角色、绑定动作与设置机位'}
+ else if(s.phase==='render'){$('prog').value=s.detail[0]/s.detail[1];$('hint').textContent=s.detail.join(' / ')+' 帧'}
+ else{$('prog').removeAttribute('value');$('hint').textContent=s.phase==='capture'?({detect:'定位舞者',sam:'提取体态与手势',generate:'重建三维动作'}[s.detail[0]]||s.detail.join(' ')):s.phase==='done'?'MP4 · VMD · BLEND':s.busy?'请保留工作台窗口':'素材只在本机处理'}
  if(s.error)error(Error(s.error));if(s.result)result=s.result;
  if(s.busy)setTimeout(poll,1100)
  }finally{polling=false}

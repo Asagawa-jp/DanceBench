@@ -79,12 +79,14 @@ def render(project,log):
     frames=project/'frames'
     frames.mkdir(exist_ok=True)
     guard()
+    log('render',0,cfg['frames'])
     with (project/'render.log').open('a',encoding='utf8') as trace:
         args=[str(BLENDER),'-b','--disable-autoexec','-t','1','--python-exit-code','1','-P',str(HERE/'render_mmd.py'),'--',str(project)]
         with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf8',errors='replace') as proc:
             for line in proc.stdout:
                 trace.write(line)
                 if line.startswith('DANCE_FRAME'):
+                    trace.flush()
                     log('render',int(line.split()[1]),cfg['frames'])
             check(proc.wait()==0,'Blender 失败，请查看 '+str(project/'render.log'))
     dest=project/'dance.mp4'
@@ -100,7 +102,7 @@ def render(project,log):
         f=frames/f'f{i+1:06d}.png'
         if not frames.is_symlink() and f.resolve().parent==project/'frames' and not f.is_symlink():f.unlink()
     return str(dest)
-def pipeline(video,model,output,motion='',seconds=5,start=0,width=320,log=lambda *a:emit(progress=a)):
+def pipeline(video,model,output,motion='',seconds=5,start=0,width=320,style='signal',log=lambda *a:emit(progress=a)):
     guard()
     video=Path(video).resolve()
     pmx=resolve_role(Path(model).resolve())
@@ -108,6 +110,7 @@ def pipeline(video,model,output,motion='',seconds=5,start=0,width=320,log=lambda
     check(pmx.suffix.lower()=='.pmx' and pmx.is_file(),'请提供已绑定的 PMX 及完整贴图目录')
     check(video.is_file() and not project.exists(),'视频不存在或目标目录已占用')
     check(width in [240,320,480,720] and seconds>=0 and start>=0,'参数超出范围')
+    check(style in ('signal','plain'),'未知渲染风格')
     diag=doctor()
     check(diag['blender'] and diag['mmd_tools'],'请先安装 Blender 和 MMD Tools')
     project.mkdir(parents=True)
@@ -121,8 +124,16 @@ def pipeline(video,model,output,motion='',seconds=5,start=0,width=320,log=lambda
     try:
         # Same centered root convention as the project's sky_motion VMD pass.
         take.motion['trans']=np.tile([0.,1.16,0.],(take.count,1))
+        if style=='signal' and take.count>2:
+            from scipy.spatial.transform import Rotation
+            from scipy.ndimage import gaussian_filter1d
+            q=Rotation.from_rotvec(take.motion['poses'].reshape(-1,3)).as_quat().reshape(take.count,52,4)
+            q[1:]*=np.cumprod(np.where((q[:-1]*q[1:]).sum(-1)<0,-1,1),axis=0)[...,None]
+            for a,z,sigma in [(0,16,.82),(16,22,.72),(22,52,1.12)]:
+                q[:,a:z]=gaussian_filter1d(q[:,a:z],sigma,axis=0,mode='nearest')
+            take.motion['poses']=Rotation.from_quat(q.reshape(-1,4)).as_rotvec().reshape(take.count,52,3)
         take.export(project/'motion.vmd',log)
-        save(project/'scene.json',dict(frames=take.count,video=str(video),first=take.first,model=str(pmx),motion=str(Path(motion).resolve()),width=width,samples=2 if width<=320 else 8))
+        save(project/'scene.json',dict(frames=take.count,video=str(video),first=take.first,model=str(pmx),motion=str(Path(motion).resolve()),motion_start=take.start,style=style,width=width,samples=3 if width<=320 else 6))
     finally:take.close()
     return render(project,log)
 def main():
@@ -136,6 +147,7 @@ def main():
     r.add_argument('--start',type=float,default=0)
     r.add_argument('--seconds',type=float,default=5)
     r.add_argument('--width',type=int,choices=[240,320,480,720],default=320)
+    r.add_argument('--style',choices=['signal','plain'],default='signal')
     c=cmds.add_parser('comments')
     c.add_argument('movie')
     c.add_argument('--action',choices=['list','add','update'],default='list')
